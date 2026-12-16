@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="fr">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Terminal du futur</title>
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            font-family: 'Courier New', monospace;
+            background: #000;
+            color: #33ff33;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            height: 100dvh;
+        }
+
+        .container {
+            width: 90%;
+            max-width: 720px;
+            height: 92%;
+            max-height: 900px;
+            background: rgba(0, 0, 0, 0.95);
+            border: 2px solid #33ff33;
+            border-radius: 8px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .face {
+            display: block;
+            margin: 0 auto 16px auto;
+            width: 160px;
+            height: 160px;
+            max-height: 22vh;
+            max-width: 22vh;
+            object-fit: cover;
+            flex-shrink: 0;
+        }
+
+        .message {
+            flex: 1;
+            min-height: 0;
+            white-space: pre-line;
+            overflow-y: auto;
+            line-height: 1.5;
+            padding-right: 8px;
+            font-size: 1.05rem;
+            cursor: pointer;
+        }
+
+        .cursor::after {
+            content: "_";
+            animation: blink 1s step-end infinite;
+        }
+
+        @keyframes blink {
+            0%, 50% { opacity: 1; }
+            51%, 100% { opacity: 0; }
+        }
+
+        .choices { flex-shrink: 0; }
+
+        .choices button,
+        .footer button {
+            font: inherit;
+            color: #33ff33;
+            background: none;
+            cursor: pointer;
+        }
+
+        .choices button {
+            display: block;
+            width: 100%;
+            text-align: left;
+            border: 0;
+            border-left: 3px solid transparent;
+            margin: 6px 0;
+            padding: 6px 10px;
+            transition: 0.2s;
+        }
+
+        .choices button:hover,
+        .choices button:focus-visible {
+            background: rgba(51, 255, 51, 0.15);
+            border-left-color: #fff;
+            padding-left: 12px;
+            outline: none;
+        }
+
+        .footer {
+            flex-shrink: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 16px;
+            margin-top: 8px;
+        }
+
+        .footer button {
+            border: 1px solid #33ff33;
+            padding: 4px 10px;
+        }
+
+        .footer button:hover,
+        .footer button:focus-visible {
+            background: rgba(51, 255, 51, 0.15);
+            outline: none;
+        }
+
+        .endings-count {
+            flex-shrink: 0;
+            text-align: center;
+            font-size: 0.85rem;
+            margin-top: 8px;
+            opacity: 0.8;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .cursor::after { animation: none; }
+        }
+    </style>
+</head>
+
+<body>
+    <main class="container">
+        <img src="abstract.jpg" alt="Un visage pixelisé" class="face">
+
+        <div id="text" class="message" aria-live="polite" title="Cliquer pour afficher tout le texte"></div>
+        <div class="choices" id="choicesContainer"></div>
+
+        <div class="footer">
+            <button id="musicToggle" type="button">▶ MUSIQUE</button>
+            <button id="reboot" type="button">&gt; REBOOT</button>
+        </div>
+        <div id="endingsCount" class="endings-count"></div>
+    </main>
+
+    <audio id="bgmusic" loop preload="none" src="musique.mp3"></audio>
+
+    <script src="scenes.js"></script>
+    <script>
+        const START = 'start';
+        const TYPE_DELAY = 25;
+
+        const textElement = document.getElementById('text');
+        const choicesContainer = document.getElementById('choicesContainer');
+        const bgMusic = document.getElementById('bgmusic');
+        const musicToggle = document.getElementById('musicToggle');
+        const rebootBtn = document.getElementById('reboot');
+
+        const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        let currentScene = START;
+        let typingTimer = null;
+        let typing = false;
+        let fullText = '';
+        let charIndex = 0;
+        let musicStarted = false;
+
+        // ===== Fins découvertes (sauvegardées dans le navigateur) =====
+        const STORAGE_KEY = 'terminal-du-futur-fins';
+        const endingKeys = Object.keys(scenes).filter(k => scenes[k].choices.length === 0);
+        const endingsCountEl = document.getElementById('endingsCount');
+
+        function loadEndings() {
+            try {
+                const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+                return Array.isArray(saved) ? saved.filter(k => endingKeys.includes(k)) : [];
+            } catch (e) { return []; }
+        }
+
+        function saveEnding(key) {
+            const found = loadEndings();
+            if (!found.includes(key)) {
+                found.push(key);
+                try { localStorage.setItem(STORAGE_KEY, JSON.stringify(found)); } catch (e) { /* stockage indisponible */ }
+            }
+            return found;
+        }
+
+        function updateEndingsCount(found = loadEndings()) {
+            endingsCountEl.textContent = '★ Fins découvertes : ' + found.length + '/' + endingKeys.length;
+        }
+
+        // ===== Effet machine à écrire =====
+        function typeScene(sceneKey) {
+            clearTimeout(typingTimer);
+            currentScene = sceneKey;
+            fullText = scenes[sceneKey].text;
+            charIndex = 0;
+            typing = true;
+            textElement.textContent = '';
+            choicesContainer.innerHTML = '';
+            textElement.classList.add('cursor');
+
+            if (reducedMotion) { finishTyping(); return; }
+            typeChar();
+        }
+
+        function typeChar() {
+            if (charIndex < fullText.length) {
+                charIndex++;
+                textElement.textContent = fullText.slice(0, charIndex);
+                textElement.scrollTop = textElement.scrollHeight;
+                typingTimer = setTimeout(typeChar, TYPE_DELAY);
+            } else {
+                finishTyping();
+            }
+        }
+
+        function finishTyping() {
+            clearTimeout(typingTimer);
+            typing = false;
+            textElement.textContent = fullText;
+            textElement.classList.remove('cursor');
+            if (scenes[currentScene].choices.length === 0) {
+                const found = saveEnding(currentScene);
+                updateEndingsCount(found);
+                textElement.textContent = fullText + '\n\n★ Fin « ' + scenes[currentScene].title + ' » (' + found.length + '/' + endingKeys.length + ')';
+                textElement.scrollTop = textElement.scrollHeight;
+            }
+            showChoices(currentScene);
+        }
+
+        // ===== Choix =====
+        function showChoices(sceneKey) {
+            choicesContainer.innerHTML = '';
+            const list = scenes[sceneKey].choices.length ? scenes[sceneKey].choices : [['> Rejouer', START]];
+            list.forEach(([label, target], index) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = label;
+                btn.title = 'Touche ' + (index + 1);
+                btn.addEventListener('click', () => choose(target));
+                choicesContainer.appendChild(btn);
+            });
+            const first = choicesContainer.querySelector('button');
+            if (first) first.focus({ preventScroll: true });
+        }
+
+        function choose(target) {
+            startMusicOnce();
+            typeScene(target);
+        }
+
+        // Cliquer sur le texte = tout afficher
+        textElement.addEventListener('click', () => { if (typing) finishTyping(); });
+
+        // Clavier : 1, 2, 3… pour choisir ; Entrée/Espace pour passer l'animation
+        document.addEventListener('keydown', (e) => {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (typing && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                finishTyping();
+                return;
+            }
+            if (!typing && /^[1-9]$/.test(e.key)) {
+                const list = scenes[currentScene].choices.length ? scenes[currentScene].choices : [['> Rejouer', START]];
+                const choice = list[Number(e.key) - 1];
+                if (choice) choose(choice[1]);
+            }
+        });
+
+        // ===== Musique =====
+        function startMusicOnce() {
+            if (musicStarted) return;
+            musicStarted = true;
+            bgMusic.play().catch(() => { /* bloqué par le navigateur : le bouton reste disponible */ });
+        }
+
+        musicToggle.addEventListener('click', () => {
+            musicStarted = true; // le joueur a pris la main
+            if (bgMusic.paused) {
+                bgMusic.play().catch(() => {});
+            } else {
+                bgMusic.pause();
+            }
+        });
+
+        bgMusic.addEventListener('play', () => { musicToggle.textContent = '⏸ MUSIQUE'; });
+        bgMusic.addEventListener('pause', () => { musicToggle.textContent = '▶ MUSIQUE'; });
+
+        // ===== Reboot =====
+        rebootBtn.addEventListener('click', () => typeScene(START));
+
+        // ===== Lancement =====
+        updateEndingsCount();
+        typeScene(START);
+    </script>
+</body>
+
+</html>
